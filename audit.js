@@ -1,3 +1,5 @@
+import { parseDiff, bounds } from "./engine/diff.js";
+import { secretKind } from "./engine/secrets.js";
 export const sample = `diff --git a/src/config.py b/src/config.py
 index 2bc51da..9a41fb2 100644
 --- a/src/config.py
@@ -42,7 +44,7 @@ const rules = [
     "High",
     "Hardcoded secret",
     "CWE-798",
-    /\b(?:[\w-]{0,96}[_-])?(?:api[_-]?key|password|passwd|secret|access[_-]?token|token|private[_-]?key|client[_-]?secret|jwt[_-]?secret)["']?\s*[:=]\s*["'`][^"'`\s]{6,}["'`]|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|\b(?:AKIA[A-Z0-9]{16}|ghp_\w{36}|(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s]+:[^@\s]+@)/i,
+    { test: secretKind },
     "This value looks like a credential. Anyone with repository access could read it.",
     "Load the value from the environment and rotate any exposed key.",
   ],
@@ -97,90 +99,33 @@ export const catalog = rules.map(([severity, title, cwe, , risk, fix]) => ({
   fix,
 }));
 
-// Row callbacks carry coordinates only. Publish them after validating the entire patch.
-export function audit(text, onRow = () => {}) {
-  if (text.length > 500000) throw Error("Diff exceeds 500,000 characters.");
-  const files = new Set(),
-    findings = [];
-  let file,
-    old = 0,
-    next = 0,
-    line = 0,
-    oldLine = 0,
-    added = 0,
-    removed = 0,
-    hunks = 0;
-  const rows = text.replace(/\r\n/g, "\n").split("\n");
-  if (rows.length > 10000) throw Error("Diff exceeds 10,000 lines.");
-  for (const [index, row] of rows.entries()) {
-    if (row.startsWith("\\ No newline")) continue;
-    if (old || next) {
-      if (row.startsWith("+")) {
-        onRow({ file, index, after: line, type: "add" });
-        next--;
-        added++;
-        for (const [severity, title, cwe, pattern, risk, fix, paths] of rules) {
-          if ((!paths || paths.test(file)) && pattern.test(row.slice(1)))
-            findings.push({
-              severity,
-              title,
-              cwe,
-              risk,
-              fix,
-              file,
-              line,
-              index,
-            });
-        }
-        line++;
-      } else if (row.startsWith("-")) {
-        onRow({ file, index, before: oldLine++, type: "del" });
-        old--;
-        removed++;
-      } else if (row.startsWith(" ")) {
-        old--;
-        onRow({ file, index, before: oldLine++, after: line, type: "context" });
-        next--;
-        line++;
-      } else
-        throw Error(
-          "Incomplete hunk. Check the line counts and context prefixes.",
-        );
-      if (old < 0 || next < 0)
-        throw Error("Hunk line counts do not match the diff.");
-    } else if (row.startsWith("diff --git ")) file = null;
-    else if (row.startsWith("+++ ") && rows[index - 1]?.startsWith("--- ")) {
-      file = row.slice(4).split("\t")[0].replace(/^b\//, "");
-      if (file === "/dev/null")
-        file = rows[index - 1].slice(4).split("\t")[0].replace(/^a\//, "");
-      if (file.length > 1024) throw Error("File path too long.");
-    } else if (row.startsWith("@@")) {
-      const m = row.match(
-        /^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@/,
-      );
-      if (!m || !file)
-        throw Error("Expected unified Git diff headers before each hunk.");
-      oldLine = Number(m[1]);
-      onRow({ file, index, type: "hunk" });
-      old = Number(m[2] ?? 1);
-      next = Number(m[4] ?? 1);
-      line = Number(m[3]);
-      files.add(file);
-      hunks++;
-    } else if (
-      (/^[+-]/.test(row) && !row.startsWith("--- ")) ||
-      /^(?:GIT binary patch|Binary files )/.test(row)
-    )
-      throw Error("Unsupported or malformed patch. Use a unified text diff.");
+// Do not publish coordinates until the entire scan succeeds.
+export function audit(text, onRow = () => {}, options) {
+  const cap = bounds(options);
+  const { rows, changes, added, removed, lines } = parseDiff(text, cap);
+  const findings = [];
+  for (const { file, index, after: line, type } of rows) {
+    if (type !== "add") continue;
+    const source = lines[index].slice(1);
+    for (const [severity, title, cwe, pattern, risk, fix, paths] of rules) {
+      if (paths && !paths.test(file)) continue;
+      if (
+        !["CWE-1427", "CWE-798"].includes(cwe) &&
+        /^\s*(?:#|\/\/|\*)/.test(source)
+      )
+        continue;
+      const match = pattern.test(source);
+      if (!match) continue;
+      if (findings.length >= cap.findings)
+        throw Error("Finding limit exceeded; split the patch.");
+      findings.push({ severity, title, cwe, risk, fix, file, line, index });
+    }
   }
-  if (!hunks || old || next || !added)
-    throw Error(
-      "Provide a complete unified diff with at least one added line.",
-    );
   findings.sort(
     (a, b) => levels.indexOf(a.severity) - levels.indexOf(b.severity),
   );
-  return { files: files.size, findings, added, removed };
+  rows.forEach((row) => onRow(row));
+  return { files: changes.length, changes, findings, added, removed };
 }
 export function status({ findings }) {
   return !findings.length

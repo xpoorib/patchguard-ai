@@ -1,3 +1,4 @@
+import { secretKind } from "./engine/secrets.js";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import {
   createIcons,
@@ -141,7 +142,7 @@ function overview(error) {
   box.classList.toggle("idle", !total);
   box.innerHTML = `<div class="art">${total ? "" : icon(error ? "triangle-alert" : report ? "shield-check" : "shield")}</div>
  <div class="verdict"><div class="overline">Audit summary</div><h2>${report ? status(report) : error ? "Invalid diff" : "Ready to audit"}</h2>
- ${report ? `<div class="stats">${icon("files")}${report.files} ${report.files === 1 ? "file" : "files"} scanned <span class="divider"></span><span class="added">+${report.added}</span><span class="removed">−${report.removed}</span></div>` : `<p>${esc(error || "Run an audit to review the current diff.")}</p>`}</div>
+ ${report ? `<div class="stats">${icon("files")}${report.files} ${report.files === 1 ? "file" : "files"} changed <span class="divider"></span><span class="added">+${report.added}</span><span class="removed">−${report.removed}</span></div>` : `<p>${esc(error || "Run an audit to review the current diff.")}</p>`}</div>
  <div class="ring"><svg viewBox="0 0 108 108" aria-hidden="true"><circle cx="54" cy="54" r="48"/>${segments}</svg><strong>${total}</strong><span>${total === 1 ? "Finding" : "Findings"}</span></div>
  <div class="legend">${levels.map((level, i) => `<button title="Filter ${level} findings" data-level="${i + 1}" class="${level}" ${!report ? "disabled" : ""}><b>${counts[i]}</b><span><i></i>${level}</span></button>`).join("")}</div>`;
 }
@@ -192,9 +193,11 @@ function viewFile(path) {
   lines.innerHTML = files
     .get(path)
     .map(({ index, before, after, type }) => {
-      const hunk = type === "hunk",
+      const hunk = type === "hunk" || type === "metadata",
         issue = markers.get(index),
-        line = rows[index];
+        line = secretKind(rows[index].slice(1))
+          ? rows[index][0] + "[credential redacted]"
+          : rows[index];
       return `<div id="row${index}" class="line ${type} ${issue?.severity ?? ""}"><span class="gutter"><span>${before ?? ""}</span><span>${after ?? ""}</span></span><span class="sign">${hunk ? "" : esc(line[0])}</span><code>${hunk ? esc(line) : colorize(line.slice(1))}</code>${issue ? `<button data-issue="${issue.id}" title="${issue.title}" aria-label="View ${issue.title}">${icon("triangle-alert")}</button>` : ""}</div>`;
     })
     .join("");
