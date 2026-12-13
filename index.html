@@ -23,11 +23,18 @@
           </button>
         </div>
         <div class="spacer"></div>
-        <button class="local" id="privacy"><span></span>Local only</button>
+        <button
+          class="local"
+          id="privacy"
+          aria-label="Local processing settings"
+        >
+          <span></span>Local only
+        </button>
         <button
           class="square"
           id="theme"
-          aria-label="Switch theme"
+          aria-label="Light theme"
+          aria-pressed="false"
           title="Switch theme"
         >
           <i data-lucide="sun"></i>
@@ -41,13 +48,17 @@
       <div class="intro">
         <h1>Security audit</h1>
         <div class="actions">
-          <button class="outline" id="import">
+          <button id="undo" hidden>Undo fix</button
+          ><button class="outline" id="import">
             <i data-lucide="upload"></i>Import diff
           </button>
           <button class="primary" id="run" title="Run audit (Ctrl / ⌘ + Enter)">
             <i data-lucide="scan-line"></i>Run audit<kbd>⌘ ↵</kbd>
           </button>
         </div>
+      </div>
+      <div id="progress" role="status" hidden>
+        Reviewing patch locally… <button id="stop">Cancel</button>
       </div>
       <section id="overview" class="panel" aria-live="polite"></section>
       <div class="grid">
@@ -70,8 +81,13 @@
             </button>
           </div>
           <div id="viewer">
-            <div id="tabs"></div>
-            <div id="lines" tabindex="0" aria-label="File changes"></div>
+            <div id="tabs" role="group" aria-label="Changed files"></div>
+            <div
+              id="lines"
+              role="region"
+              tabindex="0"
+              aria-label="File changes"
+            ></div>
           </div>
           <div id="editor" hidden>
             <div class="tools">
@@ -88,7 +104,7 @@
               autocomplete="off"
               spellcheck="false"
               autocapitalize="off"
-              aria-label="Raw Git diff"
+              aria-label="Raw Git diff including any sensitive values"
               placeholder="Paste a unified Git diff or drop a .patch file here…"
             ></textarea>
           </div>
@@ -113,11 +129,39 @@
             <button
               class="square"
               id="export"
-              title="Export Markdown report"
-              aria-label="Export Markdown report"
+              title="Export report"
+              aria-label="Export report"
             >
               <i data-lucide="download"></i>
             </button>
+          </div>
+          <div class="refine">
+            <input
+              id="query"
+              type="search"
+              aria-label="Search findings"
+              placeholder="Search findings, files or CWE"
+            /><button
+              id="refine"
+              aria-expanded="false"
+              aria-controls="advanced"
+            >
+              Filters</button
+            ><button id="inventory">Packages</button>
+          </div>
+          <div id="advanced" hidden>
+            <select id="language" aria-label="Language"></select
+            ><select id="cwe" aria-label="CWE"></select
+            ><select id="state" aria-label="Review status">
+              <option value="">Any status</option>
+              <option>Open</option>
+              <option>False positive</option>
+              <option>Resolved</option></select
+            ><select id="order" aria-label="Sort by">
+              <option>Severity</option>
+              <option>File</option>
+              <option>Confidence</option></select
+            ><button id="resetFilters">Reset</button>
           </div>
           <div id="list"></div>
         </section>
@@ -131,9 +175,9 @@
         </button>
       </footer>
     </main>
-    <dialog>
+    <dialog aria-labelledby="modalTitle">
       <div class="head">
-        <h2></h2>
+        <h2 id="modalTitle"></h2>
         <div class="spacer"></div>
         <button class="square" id="close" aria-label="Close">
           <i data-lucide="x"></i>

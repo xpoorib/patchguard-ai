@@ -1589,3 +1589,178 @@ article pre {
     gap: 0;
   }
 }
+/* Controls share filter styles with the existing workspace. */
+.refine,
+#advanced,
+.findingActions,
+.pages,
+.setting,
+#progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.refine,
+#advanced {
+  padding: 12px 16px 0;
+  flex: none;
+}
+.refine input,
+#advanced select,
+.setting select,
+.findingActions select {
+  border: 1px solid var(--hard);
+  border-radius: 7px;
+  background: var(--inset);
+  font: inherit;
+  padding: 7px 8px;
+  color: var(--text);
+  min-width: 0;
+}
+.refine input {
+  flex: 1;
+  width: 0;
+}
+.refine input::placeholder {
+  color: var(--muted);
+}
+.refine button {
+  padding: 7px 9px;
+  border: 1px solid var(--hard);
+}
+#advanced,
+.findingActions {
+  flex-wrap: wrap;
+}
+.findingActions {
+  margin-top: 12px;
+  justify-content: space-between;
+}
+.findingActions button {
+  margin: 0;
+  padding: 5px 0;
+  font-size: 12px;
+}
+.findingActions select {
+  padding: 5px 7px;
+}
+.meta {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.setting,
+.pages {
+  justify-content: space-between;
+  padding: 12px 0;
+}
+.setting {
+  font-size: 14px;
+}
+.pages {
+  padding: 0;
+}
+#progress {
+  justify-content: center;
+  position: sticky;
+  top: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hard);
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin-bottom: 14px;
+  color: var(--text);
+  z-index: 6;
+}
+#stop,
+.page,
+#undo,
+[aria-expanded="true"] {
+  color: var(--accent);
+}
+#approve {
+  margin-top: 14px;
+}
+#manual {
+  white-space: pre-wrap;
+}
+#lines .line button {
+  z-index: 1;
+}
+.gutter {
+  color: var(--muted);
+}
+.line.focused:focus {
+  outline: none;
+}
+#editor .tools {
+  flex-wrap: nowrap;
+}
+.where code {
+  min-width: 0;
+}
+.title strong {
+  overflow-wrap: anywhere;
+}
+#viewer,
+#lines,
+.refine,
+#advanced,
+#list,
+.findingActions {
+  min-width: 0;
+}
+@media (max-width: 530px) {
+  .refine,
+  #advanced {
+    padding: 10px 10px 0;
+    gap: 6px;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+  .refine input {
+    padding-inline: 6px;
+  }
+  .refine button {
+    padding-inline: 6px;
+  }
+  .findingActions {
+    gap: 6px;
+  }
+  .tools {
+    padding: 0;
+  }
+  .tools button {
+    font-size: 11px;
+  }
+  .findingActions select {
+    max-width: 100px;
+  }
+  .actions #undo {
+    order: 3;
+  }
+  .modalActions {
+    flex-wrap: wrap;
+  }
+  .snippet code {
+    font-size: 11px;
+  }
+  .where {
+    flex-wrap: wrap;
+  }
+  .local {
+    min-width: 22px;
+    min-height: 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
