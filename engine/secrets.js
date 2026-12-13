@@ -33,3 +33,21 @@ export function secretKind(line) {
       return "High-entropy credential context";
   return null;
 }
+
+// Continue masking PEM bodies across context, deletions and additions in the same file.
+export function maskedRows(rows, lines) {
+  const masked = new Set();
+  let file,
+    inside = false;
+  for (const row of rows) {
+    if (row.file !== file) {
+      inside = false;
+      file = row.file;
+    }
+    const line = lines[row.index].slice(1);
+    if (/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(line)) inside = true;
+    if (inside || secretKind(line)) masked.add(row.index);
+    if (/-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(line)) inside = false;
+  }
+  return masked;
+}

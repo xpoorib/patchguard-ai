@@ -47,7 +47,8 @@ function finding(rule, row, evidence, source, confidence) {
     review: "Open",
   };
 }
-export function audit(text, onRow = () => {}, options) {
+/** @param {(row:import("./engine/diff.js").Coordinate)=>void} onRow */
+export function audit(text, onRow = () => {}, options = {}) {
   const cap = bounds(options);
   const { rows, changes, lines, added, removed } = parseDiff(text, cap);
   const findings = [],

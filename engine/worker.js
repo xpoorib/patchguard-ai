@@ -1,3 +1,4 @@
+import { maskedRows } from "./secrets.js";
 import { audit } from "../audit.js";
 self.onmessage = ({ data }) => {
   try {
@@ -7,7 +8,8 @@ self.onmessage = ({ data }) => {
       (row) => coordinates.push(row),
       data.limits,
     );
-    self.postMessage({ report, coordinates });
+    const masked = maskedRows(coordinates, data.text.split("\n"));
+    self.postMessage({ report, coordinates, masked });
   } catch (error) {
     self.postMessage({ error: error.message });
   }

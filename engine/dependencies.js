@@ -1,5 +1,6 @@
 // Narrow, offline GHSA snapshot. Only exact stable versions are compared.
 // Reviewed against the GitHub advisory API on 2026-12-13. Upper bounds exclusive.
+/** @type {[string,string,string,string,string,[string,string][]][]} */
 const advisories = [
   [
     "npm",
@@ -61,7 +62,7 @@ export const advisoryRules = advisories.map(
   }),
 );
 function version(s) {
-  return s.split(".").reduce((n, p) => n * 1e6 + Number(p), 0);
+  return s.split(".").reduce((n, p) => n * 1e4 + Number(p), 0);
 }
 function declaration(file, line, section) {
   const base = file.split("/").at(-1);
@@ -93,7 +94,10 @@ function declaration(file, line, section) {
       /^\s*(require\s+)?([\w./-]+)\s+v([\w.+-]+)\s*(?:\/\/.*)?$/,
     );
     if (m && (m[1] || section === "require")) return ["go", m[2], m[3]];
-  } else if (base === "Cargo.toml" && section?.endsWith("dependencies")) {
+  } else if (
+    base === "Cargo.toml" &&
+    /^(?:(?:dev|build)-)?dependencies$/.test(section ?? "")
+  ) {
     const m = line.match(/^\s*([\w-]+)\s*=\s*"([^"\s]+)"\s*(?:#.*)?$/);
     if (m)
       return ["cargo", m[1], m[2].startsWith("=") ? m[2].slice(1) : "^" + m[2]];

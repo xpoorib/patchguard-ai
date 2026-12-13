@@ -3,13 +3,18 @@ import { promisify } from "node:util";
 import { audit, markdown } from "../audit.js";
 const exec = promisify(execFile);
 async function gh(args) {
+  let message;
   try {
     return (
       await exec("gh", args, {
         timeout: 30000,
         maxBuffer: 2000000,
         env: {
-          ...process.env,
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([name]) => !name.startsWith("PG_AI_"),
+            ),
+          ),
           GH_HOST: "github.com",
           GH_PROMPT_DISABLED: "1",
           GH_PAGER: "cat",
@@ -17,12 +22,12 @@ async function gh(args) {
       })
     ).stdout;
   } catch (e) {
-    throw Error(
-      /rate limit/i.test(e.stderr ?? "")
-        ? "GitHub rate limit reached. Retry later."
-        : "GitHub CLI request failed. Check authentication, permissions and patch size.",
-    );
+    // Never propagate a subprocess error, which may contain the full command and report.
+    message = /rate limit/i.test(e.stderr ?? "")
+      ? "GitHub rate limit reached. Retry later."
+      : "GitHub CLI request failed. Check authentication, permissions and patch size.";
   }
+  throw new Error(message);
 }
 // Delegates interactive OAuth and token storage to gh. Never check out or run PR code.
 export async function reviewPR(repo, number, request = gh) {

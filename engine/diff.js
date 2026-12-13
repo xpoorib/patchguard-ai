@@ -75,6 +75,7 @@ function checkGit(header, a, b) {
   }
   throw Error("Conflicting Git file names.");
 }
+/** @typedef {{file:string,index:number,type:string,after?:number,before?:number}} Coordinate */
 export function parseDiff(text, options) {
   const cap = bounds(options);
   if (typeof text !== "string" || text.length > cap.characters)
@@ -83,9 +84,13 @@ export function parseDiff(text, options) {
   if (lines.at(-1) === "") lines.pop();
   if (
     lines.length > cap.lines ||
-    lines.some((l) => l.length > cap.lineLength || /[\x00\r\uFFFD]/.test(l))
+    lines.some(
+      (l) =>
+        l.length > cap.lineLength || l.includes("\0") || /[\r\uFFFD]/.test(l),
+    )
   )
     throw Error("Line limit exceeded or invalid text.");
+  /** @type {Coordinate[]} */
   const rows = [],
     changes = [],
     seen = new Set();
@@ -107,6 +112,8 @@ export function parseDiff(text, options) {
       from,
       to,
       kind = "modified",
+      similarity,
+      indexEntry,
       mode = false;
     if (at().startsWith("diff --git ")) {
       git = take("diff --git ");
@@ -120,17 +127,35 @@ export function parseDiff(text, options) {
         i++;
         mode = true;
       }
-      if (/^(?:dis)?similarity index (?:100|\d{1,2})%$/.test(at())) i++;
+      if (/^(?:dis)?similarity index (?:100|\d{1,2})%$/.test(at()))
+        similarity = lines[i++];
       if (at().startsWith("rename from ")) {
+        if (kind !== "modified") fail();
         from = safePath(decode(take("rename from ")));
         to = safePath(decode(take("rename to ")));
         kind = "renamed";
       }
-      if (/^index [\da-f]+\.\.[\da-f]+(?: [0-7]{6})?$/i.test(at())) i++;
+      if (/^index [\da-f]+\.\.[\da-f]+(?: [0-7]{6})?$/i.test(at()))
+        indexEntry = lines[i++];
     }
     if (/^(?:Binary files |GIT binary patch)/.test(at()))
       fail("Binary diffs are unsupported");
     const hasHeaders = at().startsWith("--- ");
+    if (!hasHeaders) {
+      if (from && (similarity !== "similarity index 100%" || indexEntry))
+        fail("Incomplete rename");
+      if (mode && indexEntry) fail("Missing file headers");
+      if (
+        kind === "created" &&
+        !/^index 0+\.\.e69de29[a-f0-9]*$/.test(indexEntry ?? "")
+      )
+        fail("Incomplete new file");
+      if (
+        kind === "deleted" &&
+        !/^index e69de29[a-f0-9]*\.\.0+$/.test(indexEntry ?? "")
+      )
+        fail("Incomplete deleted file");
+    }
     if (hasHeaders) {
       const a = pathOf(take("--- ").split("\t")[0], "a/"),
         b = pathOf(take("+++ ").split("\t")[0], "b/");
@@ -146,12 +171,7 @@ export function parseDiff(text, options) {
       kind = !a ? "created" : !b ? "deleted" : a !== b ? "renamed" : "modified";
     } else if (!from) {
       // Empty file and mode-only metadata must be unambiguous, never silently drop a header.
-      if (
-        !git ||
-        (!mode && kind === "modified") ||
-        (kind !== "modified" && !lines[i - 1].includes("e69de29"))
-      )
-        fail();
+      if (!git || (!mode && kind === "modified")) fail();
       for (const m of git.matchAll(/ (?="?b\/)/g)) {
         try {
           const a = pathOf(git.slice(0, m.index), "a/"),

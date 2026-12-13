@@ -62,7 +62,7 @@ ${
 | **OWASP** | ${owasp ?? "Not mapped"} |
 | **Severity** | **${severity.toUpperCase()}** |
 | **CWE** | ${cwe} |
-| **Location** | \`${file.replace(/[\\|\x60\x00-\x1f]/g, "_")}\` (Line: ${line}) |
+| **Location** | \`${file.replace(/[\\|\x60\p{Cc}]/gu, "_")}\` (Line: ${line}) |
 
 #### Risk
 ${risk}

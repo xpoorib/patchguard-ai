@@ -13,3 +13,22 @@ test("imports accept UTF-8 patches only within bounds", async () => {
   for (const value of ["bad\0", "bad\r", "a".repeat(500001)])
     assert.throws(() => checkText(value));
 });
+
+import { maskedRows } from "../engine/secrets.js";
+test("the viewer masks private key bodies as well as headers", () => {
+  const lines = [
+    "+-----BEGIN PRIVATE KEY-----",
+    " synthetic",
+    "+-----END PRIVATE KEY-----",
+    "+public",
+  ];
+  assert.deepEqual(
+    [
+      ...maskedRows(
+        lines.map((_, index) => ({ index, file: "file" })),
+        lines,
+      ),
+    ],
+    [0, 1, 2],
+  );
+});

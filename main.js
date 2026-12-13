@@ -1,4 +1,3 @@
-import { secretKind } from "./engine/secrets.js";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import {
   createIcons,
@@ -86,6 +85,7 @@ let worker,
   retention = 10,
   maxFiles = 300,
   timeout;
+let masked = new Set();
 const importsOS = new Map();
 const reviews = ["Open", "False positive", "Resolved"];
 function notify(message) {
@@ -100,6 +100,7 @@ function open(title, content) {
   $("article").innerHTML = content;
   draw();
   if (!modal.open) modal.showModal();
+  else $("#close").focus();
 }
 $("#close").onclick = () => modal.close();
 modal.onclick = (e) => {
@@ -206,7 +207,7 @@ function viewFile(path, page = 0) {
         const hunk = type === "hunk" || type === "metadata",
           issues = markers.get(index),
           issue = issues?.[0],
-          line = secretKind(rows[index].slice(1))
+          line = masked.has(index)
             ? rows[index][0] + "[credential redacted]"
             : rows[index];
         return `<div id="row${index}" class="line ${type} ${issue?.severity ?? ""}"><span class="gutter"><span>${before ?? ""}</span><span>${after ?? ""}</span></span><span class="sign">${hunk ? "" : esc(line[0])}</span><code>${hunk ? esc(line) : colorize(line.slice(1))}</code>${issues?.map((m, n) => `<button style="right:${10 + n * 35}px;color:var(--color)" class="${m.severity}" data-issue="${m.id}" title="${esc(m.title)}" aria-label="View ${esc(m.title)}">${icon("triangle-alert")}</button>`).join("") ?? ""}</div>`;
@@ -403,7 +404,7 @@ function mode(editing) {
 }
 function refresh(error) {
   $("#sampleLabel").hidden = diff.value !== sample;
-  filter.disabled = $("#export").disabled = !report;
+  filter.disabled = $("#export").disabled = $("#edit").disabled = !report;
   resetFilters();
   for (const key of ["language", "cwe"]) {
     const select = $("#" + key);
@@ -430,6 +431,8 @@ function changed() {
   $("#undo").hidden = true;
   report = null;
   rows = [];
+  masked.clear();
+  importsOS.clear();
   files?.clear();
   markers?.clear();
   $("#tabs").replaceChildren();
@@ -446,6 +449,7 @@ function stop() {
 }
 $("#stop").onclick = () => {
   stop();
+  if (!report) mode(true);
   notify("Scan cancelled");
 };
 function run(manual = true) {
@@ -466,6 +470,7 @@ function run(manual = true) {
     });
     worker = job;
     $("#progress").hidden = false;
+    if (!report) mode(false);
     $(".grid").setAttribute("aria-busy", "true");
     timeout = setTimeout(() => fail("Scan timed out. Split the patch."), 20000);
     job.onerror = (e) => {
@@ -481,6 +486,7 @@ function run(manual = true) {
       importsOS.clear();
       rows = text.split("\n");
       report = data.report;
+      masked = data.masked;
       for (const row of data.coordinates) {
         if (!files.has(row.file)) files.set(row.file, []);
         files.get(row.file).push(row);

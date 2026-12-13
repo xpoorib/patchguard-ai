@@ -95,3 +95,20 @@ test("credential heuristics with synthetic values and negative controls", () => 
   ])
     assert.deepEqual(run(s), []);
 });
+
+test("reject incomplete metadata, support empty Git files and mode-only changes", () => {
+  const git = "diff --git a/x b/x\n";
+  assert.throws(() =>
+    audit(git + "new file mode 100644\nindex 0000000..abcd012"),
+  );
+  assert.throws(() =>
+    audit(
+      "diff --git a/x b/y\nsimilarity index 74%\nrename from x\nrename to y",
+    ),
+  );
+  assert.equal(audit(git + "old mode 100644\nnew mode 100755").added, 0);
+  assert.equal(
+    audit(git + "new file mode 100644\nindex 0000000..e69de29").changes[0].kind,
+    "created",
+  );
+});

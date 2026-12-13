@@ -1,3 +1,5 @@
+/** @typedef {[string,string,string,{test:(line:string)=>boolean|string|null},string,string,RegExp?]} Rule */
+/** @type {Rule[]} */
 export const policyRules = [
   [
     "High",

@@ -32,6 +32,7 @@ index f31ad20..c15d826 100644
  COPY . .`;
 
 export const levels = ["Critical", "High", "Medium", "Low"];
+/** @type {import("./policy.js").Rule[]} */
 export const rules = [
   [
     "Critical",

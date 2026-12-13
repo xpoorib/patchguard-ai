@@ -49,38 +49,55 @@ export function booleanEvidence(lang, line, cwe) {
   } catch {
     return;
   }
-  const nodes = [tree];
+  if (
+    tree.body.length === 1 &&
+    tree.body[0].type === "ExpressionStatement" &&
+    tree.body[0].expression.type === "StringLiteral"
+  )
+    return false;
+  /** @type {Record<string, unknown>[]} */
+  const nodes = [{ ...tree }];
   while (nodes.length) {
     const n = nodes.pop();
     if (!n || typeof n !== "object") continue;
     if (
       ["ObjectProperty", "AssignmentExpression", "VariableDeclarator"].includes(
-        n.type,
+        String(n.type),
       )
     ) {
-      const id = n.key ?? n.id ?? n.left?.property ?? n.left;
+      const left = n.left;
+      const id =
+        n.key ??
+        n.id ??
+        (left && typeof left === "object" && "property" in left
+          ? left.property
+          : left);
       const literal = n.init ?? n.right ?? n.value;
       if (
-        (id?.name ?? id?.value)?.toString().toLowerCase() ===
-          key.toLowerCase() &&
-        literal?.type === "BooleanLiteral" &&
+        id &&
+        typeof id === "object" &&
+        literal &&
+        typeof literal === "object" &&
+        "type" in literal &&
+        literal.type === "BooleanLiteral" &&
+        "value" in literal &&
         literal.value === value
-      )
-        return "Boolean setting confirmed by statement AST";
+      ) {
+        const name = "name" in id ? id.name : "value" in id ? id.value : null;
+        if (
+          typeof name === "string" &&
+          name.toLowerCase() === key.toLowerCase()
+        )
+          return "Boolean setting confirmed by statement AST";
+      }
     }
-    if (
-      n.type === "StringLiteral" &&
-      tree.body.length === 1 &&
-      tree.body[0].type === "ExpressionStatement"
-    )
-      return false;
     for (const [k, v] of Object.entries(n))
       if (
         !["loc", "extra", "tokens", "comments"].includes(k) &&
         v &&
         typeof v === "object"
       )
-        nodes.push(v);
+        nodes.push({ ...v });
   }
   if (tree.directives.length || tree.body.length === 0) return false;
 }
