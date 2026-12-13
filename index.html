@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PatchGuard AI · Security workspace</title>
+    <link rel="icon" href="/art/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <nav class="wrap">
+        <div class="brand">
+          <img src="/art/mark.svg" width="32" alt="" />PatchGuard<span>AI</span>
+        </div>
+        <div class="navlinks">
+          <button id="workspace" aria-current="page">
+            <i data-lucide="panels-top-left"></i>Workspace
+          </button>
+          <button id="history"><i data-lucide="history"></i>History</button>
+          <button id="rules">
+            <i data-lucide="book-open"></i>Rule library
+          </button>
+        </div>
+        <div class="spacer"></div>
+        <button class="local" id="privacy"><span></span>Local only</button>
+        <button
+          class="square"
+          id="theme"
+          aria-label="Switch theme"
+          title="Switch theme"
+        >
+          <i data-lucide="sun"></i>
+        </button>
+        <button class="square" id="help" aria-label="Help" title="Help">
+          <i data-lucide="circle-help"></i>
+        </button>
+      </nav>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <h1>Security audit</h1>
+        <div class="actions">
+          <button class="outline" id="import">
+            <i data-lucide="upload"></i>Import diff
+          </button>
+          <button class="primary" id="run" title="Run audit (Ctrl / ⌘ + Enter)">
+            <i data-lucide="scan-line"></i>Run audit<kbd>⌘ ↵</kbd>
+          </button>
+        </div>
+      </div>
+      <section id="overview" class="panel" aria-live="polite"></section>
+      <div class="grid">
+        <section class="panel source">
+          <div class="head">
+            <i data-lucide="file-diff"></i>
+            <h2>Code diff</h2>
+            <small id="sampleLabel">Sample</small>
+            <div class="spacer"></div>
+            <button id="runExpanded" class="primary">Run audit</button
+            ><button id="edit"><i data-lucide="pencil"></i>Edit diff</button>
+            <div class="divider"></div>
+            <button
+              class="square"
+              id="expand"
+              title="Expand diff"
+              aria-label="Expand diff"
+            >
+              <i data-lucide="maximize-2"></i>
+            </button>
+          </div>
+          <div id="viewer">
+            <div id="tabs"></div>
+            <div id="lines" tabindex="0" aria-label="File changes"></div>
+          </div>
+          <div id="editor" hidden>
+            <div class="tools">
+              <button id="sample">
+                <i data-lucide="file-code"></i>Load sample
+              </button>
+              <div class="spacer"></div>
+              <button id="paste"><i data-lucide="clipboard"></i>Paste</button
+              ><button id="clear"><i data-lucide="trash-2"></i>Clear</button>
+            </div>
+            <textarea
+              id="diff"
+              wrap="off"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="off"
+              aria-label="Raw Git diff"
+              placeholder="Paste a unified Git diff or drop a .patch file here…"
+            ></textarea>
+          </div>
+        </section>
+        <section class="panel findings">
+          <div class="head">
+            <i data-lucide="list-filter"></i>
+            <h2>Findings</h2>
+            <small id="total"></small>
+            <div class="spacer"></div>
+            <label class="filter"
+              ><i data-lucide="sliders-horizontal"></i
+              ><select aria-label="Filter by severity">
+                <option>All severities</option>
+                <option>Critical</option>
+                <option>High</option>
+                <option>Medium</option>
+                <option>Low</option></select
+              ><i data-lucide="chevron-down"></i
+            ></label>
+            <div class="divider"></div>
+            <button
+              class="square"
+              id="export"
+              title="Export Markdown report"
+              aria-label="Export Markdown report"
+            >
+              <i data-lucide="download"></i>
+            </button>
+          </div>
+          <div id="list"></div>
+        </section>
+      </div>
+      <footer>
+        <span
+          ><i data-lucide="lock-keyhole"></i>Processed locally in your
+          browser</span
+        ><button id="coverage">
+          Rule-based analysis<i data-lucide="circle-help"></i>
+        </button>
+      </footer>
+    </main>
+    <dialog>
+      <div class="head">
+        <h2></h2>
+        <div class="spacer"></div>
+        <button class="square" id="close" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <article></article>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
