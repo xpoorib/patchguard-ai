@@ -34,15 +34,10 @@ import {
   Shield,
 } from "lucide";
 import { siPython, siDocker } from "simple-icons";
-import {
-  audit,
-  suggestion,
-  catalog,
-  levels,
-  status,
-  markdown,
-  sample,
-} from "./audit.js";
+import { catalog, levels, sample, suggestion } from "./engine/rules.js";
+import { status, markdown, serialize } from "./engine/reports.js";
+import { readPatch, checkText } from "./engine/input.js";
+import { propose } from "./engine/patch.js";
 const icons = {
   PanelsTopLeft,
   History,
@@ -82,11 +77,19 @@ const esc = (s) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const diff = $("#diff"),
   modal = $("dialog"),
-  filter = $("select"),
+  filter = $(".filter select"),
   history = [];
 let report, rows, selected, files, markers, timer;
-const importsOS = new Set();
+let worker,
+  previous,
+  revision = 0,
+  retention = 10,
+  maxFiles = 300,
+  timeout;
+const importsOS = new Map();
+const reviews = ["Open", "False positive", "Resolved"];
 function notify(message) {
+  (modal.open ? modal : document.body).append($("#toast"));
   $("#toast").textContent = message;
   $("#toast").hidden = false;
   clearTimeout(timer);
@@ -96,18 +99,20 @@ function open(title, content) {
   $("dialog h2").textContent = title;
   $("article").innerHTML = content;
   draw();
-  modal.showModal();
+  if (!modal.open) modal.showModal();
 }
 $("#close").onclick = () => modal.close();
 modal.onclick = (e) => {
   if (e.target === modal) modal.close();
 };
-function download(result) {
+function download(result, format = "md") {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
-    new Blob([markdown(result)], { type: "text/markdown" }),
+    new Blob([serialize(result, format)], {
+      type: format === "md" ? "text/markdown" : "application/json",
+    }),
   );
-  a.download = "patchguard-audit.md";
+  a.download = `patchguard-audit.${format}`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -178,7 +183,7 @@ function colorize(source) {
     )
     .join("");
 }
-function viewFile(path) {
+function viewFile(path, page = 0) {
   selected = path;
   const tabs = $("#tabs");
   tabs.innerHTML = Array.from(
@@ -190,17 +195,26 @@ function viewFile(path) {
   tabs.scrollLeft =
     tab.offsetLeft + tab.offsetWidth > tabs.clientWidth ? tab.offsetLeft : 0;
   const lines = $("#lines");
-  lines.innerHTML = files
-    .get(path)
-    .map(({ index, before, after, type }) => {
-      const hunk = type === "hunk" || type === "metadata",
-        issue = markers.get(index),
-        line = secretKind(rows[index].slice(1))
-          ? rows[index][0] + "[credential redacted]"
-          : rows[index];
-      return `<div id="row${index}" class="line ${type} ${issue?.severity ?? ""}"><span class="gutter"><span>${before ?? ""}</span><span>${after ?? ""}</span></span><span class="sign">${hunk ? "" : esc(line[0])}</span><code>${hunk ? esc(line) : colorize(line.slice(1))}</code>${issue ? `<button data-issue="${issue.id}" title="${issue.title}" aria-label="View ${issue.title}">${icon("triangle-alert")}</button>` : ""}</div>`;
-    })
-    .join("");
+  const records = files.get(path);
+  const pageButton = (n, label) =>
+    `<button class="page" data-page="${n}">${label}</button>`;
+  lines.innerHTML =
+    (page ? pageButton(page - 1, "Previous lines") : "") +
+    records
+      .slice(page * 300, page * 300 + 300)
+      .map(({ index, before, after, type }) => {
+        const hunk = type === "hunk" || type === "metadata",
+          issues = markers.get(index),
+          issue = issues?.[0],
+          line = secretKind(rows[index].slice(1))
+            ? rows[index][0] + "[credential redacted]"
+            : rows[index];
+        return `<div id="row${index}" class="line ${type} ${issue?.severity ?? ""}"><span class="gutter"><span>${before ?? ""}</span><span>${after ?? ""}</span></span><span class="sign">${hunk ? "" : esc(line[0])}</span><code>${hunk ? esc(line) : colorize(line.slice(1))}</code>${issues?.map((m, n) => `<button style="right:${10 + n * 35}px;color:var(--color)" class="${m.severity}" data-issue="${m.id}" title="${esc(m.title)}" aria-label="View ${esc(m.title)}">${icon("triangle-alert")}</button>`).join("") ?? ""}</div>`;
+      })
+      .join("") +
+    (records.length > (page + 1) * 300
+      ? pageButton(page + 1, "Next lines")
+      : "");
   lines.scrollTop = lines.scrollLeft = 0;
   draw();
 }
@@ -210,46 +224,103 @@ $("#tabs").onclick = (e) => {
 };
 function jump(f) {
   mode(false);
-  if (selected !== f.file) viewFile(f.file);
+  if (selected !== f.file || !$("#row" + f.index))
+    viewFile(
+      f.file,
+      Math.floor(files.get(f.file).findIndex((r) => r.index === f.index) / 300),
+    );
   $(".focused")?.classList.remove("focused");
   const line = $("#row" + f.index);
   line.classList.add("focused");
+  line.tabIndex = -1;
+  line.focus({ preventScroll: true });
   line.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 const badge = (f) => `<span class="badge ${f.severity}">${f.severity}</span>`;
 function finding(f, id, expanded = false) {
-  const example = suggestion(f, rows[f.index], importsOS.has(f.file));
+  const example = suggestion(f, rows[f.index], importsOS.get(f.file) < f.line);
   return `<details data-id="${id}" class="${f.severity}" ${expanded ? "open" : ""}>
- <summary><div class="title">${badge(f)}<strong>${f.title}</strong>${icon("chevron-down")}</div>
+ <summary><div class="title">${badge(f)}<strong>${esc(f.title)}</strong>${icon("chevron-down")}</div>
  <div class="where">${icon("file-code")}<code>${esc(f.file)}:${f.line}</code><span>·</span>${f.cwe}</div></summary>
- <section><p>${f.risk}</p><h3>${icon("lightbulb")}Suggested fix</h3><p>${f.fix}</p>
+ <section><p>${esc(f.risk)}</p><h3>${icon("lightbulb")}Suggested fix</h3><p>${esc(f.fix)}</p>
  ${example ? `<div class="snippet"><code>${colorize(example)}</code><button class="square" data-copy title="Copy example" aria-label="Copy example">${icon("copy")}</button></div>` : ""}
- <button class="jump" data-line="${id}">View in diff ${icon("arrow-up-right")}</button></section></details>`;
+ <div class="meta">${esc(f.source)} · ${f.confidence} confidence · ${esc(f.ruleId)}</div><div class="findingActions"><button class="jump" data-line="${id}">View in diff ${icon("arrow-up-right")}</button>${example ? `<button data-patch="${id}">Review fix</button>` : ""}<select aria-label="Review status for ${f.id}" data-review="${id}">${reviews.map((r) => `<option ${r === f.review ? "selected" : ""}>${r}</option>`).join("")}</select></div></section></details>`;
 }
-let limit = 50;
+let page = 0;
+const fields = ["language", "cwe", "state"];
+function resetFilters() {
+  filter.selectedIndex = 0;
+  $("#query").value = "";
+  for (const k of [...fields, "order"]) $("#" + k).selectedIndex = 0;
+  page = 0;
+}
 function renderList(target) {
   const all = report?.findings ?? [];
+  const q = $("#query").value.trim().toLowerCase();
   const matches = all
     .map((f, id) => ({ f, id }))
-    .filter(({ f }) => !filter.selectedIndex || f.severity === filter.value);
+    .filter(
+      ({ f }) =>
+        (!filter.selectedIndex || f.severity === filter.value) &&
+        fields.every(
+          (k) =>
+            !$("#" + k).value ||
+            $("#" + k).value === f[k === "state" ? "review" : k],
+        ) &&
+        (!q ||
+          [f.title, f.file, f.cwe, f.ruleId].some((v) =>
+            v.toLowerCase().includes(q),
+          )),
+    );
+  if ($("#order").value === "File")
+    matches.sort(
+      (a, b) => a.f.file.localeCompare(b.f.file) || a.f.line - b.f.line,
+    );
+  if ($("#order").value === "Confidence")
+    matches.sort((a, b) => a.f.confidence.localeCompare(b.f.confidence));
+  if (target != null)
+    page = Math.floor(matches.findIndex((m) => m.id === target) / 30);
+  page = Math.max(0, Math.min(page, Math.ceil(matches.length / 30) - 1));
   const list = $("#list");
   $("#total").textContent = matches.length;
-  if (matches.length) {
-    const first = target ?? matches[0].id;
-    if (target != null) limit = Math.max(limit, target + 1);
+  const first = page * 30;
+  if (matches.length)
     list.innerHTML =
       matches
-        .slice(0, limit)
-        .map(({ f, id }) => finding(f, id, id === first))
+        .slice(first, first + 30)
+        .map(({ f, id }, i) =>
+          finding(f, id, target == null ? i === 0 : id === target),
+        )
         .join("") +
-      (matches.length > limit ? '<button id="more">Show more</button>' : "");
-  } else
-    list.innerHTML = `<div class="empty">${icon("shield-check")}<h2>${report ? "No matching findings" : "Awaiting audit"}</h2><p>${filter.selectedIndex ? "Try a different severity." : report ? "No rules matched the added lines. Manual review is still required." : "Run the audit to see results here."}</p>${filter.selectedIndex ? '<button id="reset">Clear filter</button>' : ""}</div>`;
+      (matches.length > 30
+        ? `<div class="pages"><button id="prev" ${page ? "" : "disabled"}>Previous</button>${page + 1} / ${Math.ceil(matches.length / 30)}<button id="next" ${first + 30 < matches.length ? "" : "disabled"}>Next</button></div>`
+        : "");
+  else
+    list.innerHTML = `<div class="empty">${icon("shield-check")}<h2>${report ? "No matching findings" : "Awaiting audit"}</h2><p>${all.length ? "Try different filters." : report ? (report.added ? "No rules matched the added lines. Manual review is still required." : "No added lines to inspect.") : "Run an audit to see results here."}</p>${all.length ? '<button id="reset">Clear filters</button>' : ""}</div>`;
   list.scrollTop = 0;
   draw();
 }
+$("#refine").onclick = () => {
+  const panel = $("#advanced");
+  panel.hidden = !panel.hidden;
+  $("#refine").setAttribute("aria-expanded", String(!panel.hidden));
+};
+$("#resetFilters").onclick = () => {
+  resetFilters();
+  filter.onchange();
+};
+$("#query").oninput = () => filter.onchange();
+$("#advanced").onchange = () => filter.onchange();
+$("#list").onchange = (e) => {
+  const id = e.target.dataset.review;
+  if (report && id != null && reviews.includes(e.target.value)) {
+    report.findings[id].review = e.target.value;
+    if ($("#state").value) renderList();
+    notify("Review status updated. Severity totals include all matches.");
+  }
+};
 filter.onchange = () => {
-  limit = 50;
+  page = 0;
   renderList();
   document
     .querySelectorAll("[data-level]")
@@ -265,23 +336,53 @@ $("#list").onclick = (e) => {
   if (!el) return;
   if (el.hasAttribute("data-line")) jump(report.findings[el.dataset.line]);
   if (el.hasAttribute("data-copy")) copy(el.previousElementSibling.textContent);
-  if (el.id === "reset") {
-    filter.selectedIndex = 0;
-    filter.onchange();
-  }
-  if (el.id === "more") {
-    const scroll = $("#list").scrollTop;
-    limit += 50;
+  if (el.id === "reset") $("#resetFilters").click();
+  if (el.id === "next" || el.id === "prev") {
+    page += el.id === "next" ? 1 : -1;
     renderList();
-    $("#list").scrollTop = scroll;
+    $("#list summary")?.focus();
+  }
+  if (el.dataset.patch != null) {
+    const f = report.findings[el.dataset.patch];
+    try {
+      const tx = propose(diff.value, f);
+      open(
+        "Review suggested fix",
+        `<p>${esc(f.evidence)} · ${f.confidence} confidence</p><pre></pre><p>${esc(tx.effect)}</p><p>Preview only. Apply changes the current editor buffer, not your repository. No project tests run.</p><button class="primary" id="approve">Apply to editor and rescan</button>`,
+      );
+      $("article pre").textContent = tx.preview;
+      $("#approve").onclick = () => {
+        try {
+          const original = diff.value;
+          const next = tx.apply(original, true);
+          modal.close();
+          load(next);
+          previous = original;
+          $("#undo").hidden = false;
+          run();
+        } catch {
+          notify("Patch context changed. Review again.");
+        }
+      };
+    } catch {
+      notify("No safe preview available.");
+    }
+  }
+};
+$("#undo").onclick = () => {
+  if (previous != null) {
+    load(previous);
+    run();
   }
 };
 $("#lines").onclick = (e) => {
+  const next = e.target.closest("[data-page]");
+  if (next) return viewFile(selected, +next.dataset.page);
   const el = e.target.closest("[data-issue]");
   if (!el) return;
   const id = Number(el.dataset.issue);
   expand(false);
-  filter.selectedIndex = 0;
+  resetFilters();
   overview();
   renderList(id);
   jump(report.findings[id]);
@@ -303,13 +404,30 @@ function mode(editing) {
 function refresh(error) {
   $("#sampleLabel").hidden = diff.value !== sample;
   filter.disabled = $("#export").disabled = !report;
-  filter.selectedIndex = 0;
-  limit = 50;
+  resetFilters();
+  for (const key of ["language", "cwe"]) {
+    const select = $("#" + key);
+    select.replaceChildren(
+      new Option(key === "cwe" ? "Any CWE" : "All languages", ""),
+    );
+    for (const v of new Set(report?.findings.map((f) => f[key])))
+      select.add(new Option(v, v));
+  }
+  for (const id of ["#query", "#refine", "#inventory"])
+    $(id).disabled = !report;
+  $("#inventory").textContent =
+    `Packages (${report?.dependencies.length ?? 0})`;
+  $("#advanced").hidden = true;
+  $("#refine").setAttribute("aria-expanded", "false");
   $("#run").disabled = $("#runExpanded").disabled = !diff.value.trim();
   overview(error);
   renderList();
 }
 function changed() {
+  revision++;
+  stop();
+  previous = null;
+  $("#undo").hidden = true;
   report = null;
   rows = [];
   files?.clear();
@@ -319,44 +437,89 @@ function changed() {
   $("#edit").disabled = true;
   refresh();
 }
+function stop() {
+  worker?.terminate();
+  worker = null;
+  clearTimeout(timeout);
+  $("#progress").hidden = true;
+  $(".grid").removeAttribute("aria-busy");
+}
+$("#stop").onclick = () => {
+  stop();
+  notify("Scan cancelled");
+};
 function run(manual = true) {
-  try {
-    files = new Map();
-    markers = new Map();
-    importsOS.clear();
-    rows = diff.value.split("\n");
-    report = audit(diff.value, (row) => {
-      if (!files.has(row.file)) files.set(row.file, []);
-      files.get(row.file).push(row);
-      if (row.after && /^[ +]import os\s*$/.test(rows[row.index]))
-        importsOS.add(row.file);
-    });
-    report.findings.forEach((f, id) => {
-      if (!markers.has(f.index)) markers.set(f.index, { ...f, id });
-    });
-  } catch (e) {
+  const text = diff.value;
+  stop();
+  revision++;
+  expand(false);
+  const fail = (message) => {
+    stop();
     report = null;
     mode(true);
-    refresh(e.message);
-    return;
-  }
-  expand(false);
-  mode(false);
-  viewFile(report.findings[0]?.file ?? files.keys().next().value);
-  refresh();
-  if (manual) {
-    history.unshift({
-      result: report,
-      date: new Date().toLocaleTimeString("en-GB"),
+    refresh(message);
+  };
+  try {
+    checkText(text);
+    const job = new Worker(new URL("./engine/worker.js", import.meta.url), {
+      type: "module",
     });
-    history.length = Math.min(history.length, 10);
-    notify("Audit complete");
-    if (innerWidth < 900) $("#overview").scrollIntoView();
+    worker = job;
+    $("#progress").hidden = false;
+    $(".grid").setAttribute("aria-busy", "true");
+    timeout = setTimeout(() => fail("Scan timed out. Split the patch."), 20000);
+    job.onerror = (e) => {
+      e.preventDefault();
+      if (job === worker) fail("Local scan worker unavailable.");
+    };
+    job.onmessage = ({ data }) => {
+      if (worker !== job) return;
+      if (data.error) return fail(data.error);
+      stop();
+      files = new Map();
+      markers = new Map();
+      importsOS.clear();
+      rows = text.split("\n");
+      report = data.report;
+      for (const row of data.coordinates) {
+        if (!files.has(row.file)) files.set(row.file, []);
+        files.get(row.file).push(row);
+        if (
+          row.after &&
+          /^[ +]import os\s*$/.test(rows[row.index]) &&
+          !importsOS.has(row.file)
+        )
+          importsOS.set(row.file, row.after);
+      }
+      report.findings.forEach((f, id) => {
+        if (!markers.has(f.index)) markers.set(f.index, []);
+        markers.get(f.index).push({ ...f, id });
+      });
+      mode(false);
+      viewFile(report.findings[0]?.file ?? files.keys().next().value);
+      refresh();
+      if (manual) {
+        history.unshift({
+          result: report,
+          date: new Date().toLocaleTimeString("en-GB"),
+        });
+        history.length = Math.min(history.length, retention);
+        notify("Audit complete");
+        if (innerWidth < 900) $("#overview").scrollIntoView();
+      }
+    };
+    job.postMessage({ text, limits: { files: maxFiles } });
+  } catch {
+    fail("Unable to start scan. Check the input size and worker support.");
   }
 }
 function expand(on) {
   if (!on && !$(".expanded")) return;
   $(".source").classList.toggle("expanded", on);
+  for (const item of document.querySelectorAll(
+    "header,.intro,#overview,.findings,footer",
+  ))
+    item.inert = on;
   $("#expand").innerHTML = icon(on ? "minimize-2" : "maximize-2");
   $("#expand").setAttribute("aria-label", on ? "Restore diff" : "Expand diff");
   $("#expand").title = $("#expand").ariaLabel;
@@ -374,28 +537,35 @@ function load(value) {
 }
 $("#clear").onclick = () => load("");
 $("#sample").onclick = () => {
-  diff.value = sample;
+  load(sample);
   run(false);
 };
 $("#paste").onclick = async () => {
+  const ticket = ++revision;
   try {
-    load(await navigator.clipboard.readText());
+    const value = await navigator.clipboard.readText();
+    if (ticket !== revision) return;
+    load(checkText(value));
   } catch {
-    diff.focus();
-    diff.select();
-    notify("Use Ctrl+V or ⌘V to paste.");
+    if (ticket === revision) {
+      diff.focus();
+      notify(
+        "Clipboard unavailable or too large. Paste a smaller diff manually.",
+      );
+    }
   }
 };
 async function upload(file) {
   if (!file) return;
-  if (file.size > 2000000) return notify("File exceeds 2 MB.");
+  const ticket = ++revision;
   try {
-    const text = await file.text();
+    const text = await readPatch(file);
+    if (ticket !== revision) return;
     modal.close();
     load(text);
     run();
-  } catch {
-    notify("Unable to read file.");
+  } catch (e) {
+    if (ticket === revision) notify(e.message);
   }
 }
 $("#import").onclick = () => {
@@ -409,8 +579,10 @@ $("#import").onclick = () => {
     modal.close();
     $("#sample").click();
   };
-  $("#incoming").oninput = (e) =>
-    ($("#accept").disabled = !e.target.value.trim());
+  $("#incoming").oninput = (e) => {
+    revision++;
+    $("#accept").disabled = !e.target.value.trim();
+  };
   $("#accept").onclick = () => {
     const value = $("#incoming").value;
     modal.close();
@@ -424,29 +596,76 @@ document.ondragover = (e) => {
 document.ondrop = (e) => {
   if (e.dataTransfer.files.length) {
     e.preventDefault();
+    if (e.dataTransfer.files.length !== 1)
+      return notify("Choose one patch at a time.");
+    if (modal.open && !$("#file"))
+      return notify("Close this dialog before importing.");
     upload(e.dataTransfer.files[0]);
   }
 };
-$("#export").onclick = () => download(report);
+function exportCenter(result) {
+  open(
+    "Export report",
+    `<p>All ${result.findings.length} findings, including reviewed items. Paths are included. Source lines are omitted.</p>` +
+      [
+        ["md", "Markdown"],
+        ["json", "JSON"],
+        ["sarif", "SARIF 2.1.0"],
+      ]
+        .map(
+          ([id, label]) =>
+            `<button class="entry" data-format="${id}">${label}${icon("download")}</button>`,
+        )
+        .join(""),
+  );
+  document
+    .querySelectorAll("[data-format]")
+    .forEach((b) => (b.onclick = () => download(result, b.dataset.format)));
+}
+$("#export").onclick = () => exportCenter(report);
+$("#inventory").onclick = () => {
+  open(
+    "Dependency review",
+    `<p>Limited offline snapshot: five advisories. Only exact versions with a matching range generate findings. Unverified does not mean safe. No registry requests.</p><pre></pre>`,
+  );
+  $("article pre").textContent =
+    report.dependencies
+      .map(
+        (d) =>
+          `${d.file}:${d.line} · ${d.ecosystem} · ${d.classification} ${d.advisory ?? ""}`,
+      )
+      .join("\n") || "No supported declarations recognized in the added lines.";
+};
 $("#workspace").onclick = () => {
   expand(false);
   scrollTo({ top: 0, behavior: "smooth" });
 };
 $("#theme").onclick = () => {
   const light = document.body.classList.toggle("light");
+  $("#theme").setAttribute("aria-pressed", String(light));
   $("#theme").innerHTML = icon(light ? "moon" : "sun");
   draw();
 };
 $("#help").onclick = () =>
   open(
     "Audit workspace",
-    `<h3>Review a patch</h3><p>Generate a unified text diff with <code>git diff HEAD</code>. Use Import diff to paste it or drop a file on this page. Select Edit diff to change the patch and press Ctrl or ⌘ + Enter to audit.</p><h3>Explore the report</h3><p>Select a severity to filter results. Use the warning icons beside code to open the associated finding. Select View in diff to locate its source. The download icon exports a Markdown report without source lines.</p><h3>Scope</h3><p>Local rules inspect added lines only. No model inference, data-flow analysis or dependency lookup is performed. Verify all matches manually. Maximum: 500,000 characters and 10,000 lines.</p>`,
+    `<h3>Review a patch</h3><p>Generate a unified text diff with <code>git diff HEAD</code>. Use Import diff to paste it or drop a file on this page. Select Edit diff to change the patch and press Ctrl or ⌘ + Enter to audit.</p><h3>Explore the report</h3><p>Select a severity to filter results. Use the warning icons beside code to open the associated finding. Select View in diff to locate its source. The download icon opens Markdown, JSON and SARIF exports without source lines. Review labels do not remove findings.</p><h3>Scope</h3><p>Local rules inspect added lines only, with limited JS/TS statement checks and five offline advisories. No browser AI or data-flow analysis. Verify all matches manually. Maximum: 500,000 characters and 10,000 lines.</p>`,
   );
-$("#privacy").onclick = () =>
+$("#privacy").onclick = () => {
   open(
-    "Local processing",
-    `<p>All analysis runs in this tab. No diff content is uploaded. History keeps your last ten manual reports in memory until you clear it or reload. Reports contain file paths and line numbers but not the original diff.</p>`,
+    "Local processing settings",
+    `<p>No uploads or telemetry. Raw editor text can contain credentials. Reports include filenames. History is discarded on reload.</p>
+ <label class="setting">Keep manual reports <select id="retain"><option>0</option><option>1</option><option>5</option><option>10</option></select></label>
+ <label class="setting">Maximum files <select id="cap"><option>25</option><option>100</option><option>300</option></select></label><p>Lowering retention discards older history immediately.</p><h3>Optional CLI integrations</h3><p>Browser scans never contact AI or GitHub. Configure PG_AI_URL, PG_AI_MODEL and optional PG_AI_KEY in the CLI environment only. AI explanations require consent and use rule metadata only. See README for provider and GitHub CLI setup.</p>`,
   );
+  $("#retain").value = retention;
+  $("#cap").value = maxFiles;
+  $("#retain").onchange = (e) => {
+    retention = Number(e.target.value);
+    history.length = Math.min(history.length, retention);
+  };
+  $("#cap").onchange = (e) => (maxFiles = Number(e.target.value));
+};
 $("#rules").onclick = $("#coverage").onclick = () => {
   open(
     "Rule library",
@@ -457,11 +676,11 @@ $("#rules").onclick = $("#coverage").onclick = () => {
     $("#catalog").innerHTML =
       catalog
         .filter((f) =>
-          `${f.title} ${f.cwe} ${f.severity}`.toLowerCase().includes(term),
+          `${esc(f.title)} ${f.cwe} ${f.severity}`.toLowerCase().includes(term),
         )
         .map(
           (f) =>
-            `<details><summary><div class="title">${badge(f)}<strong>${f.title}</strong>${icon("chevron-down")}</div></summary><section><b>${f.cwe}</b><p>${f.risk}</p><p>${f.fix}</p></section></details>`,
+            `<details><summary><div class="title">${badge(f)}<strong>${esc(f.title)}</strong>${icon("chevron-down")}</div></summary><section><b>${f.cwe}</b><p>${esc(f.risk)}</p><p>${esc(f.fix)}</p></section></details>`,
         )
         .join("") || "<p>No matching rules.</p>";
     draw();
@@ -472,12 +691,12 @@ $("#rules").onclick = $("#coverage").onclick = () => {
 $("#history").onclick = () => {
   open(
     "Audit history",
-    `<p>Up to ten reports from this tab. Source code is not stored in history.</p>` +
+    `<p>Keeping up to ${retention} reports in this tab. Source code is not stored in history.</p>` +
       (history.length
         ? history
             .map(
               ({ result, date }, id) =>
-                `<button class="entry" data-report="${id}"><span>${date} · ${status(result)}</span>${result.files} file(s) · ${result.findings.length} finding(s)${icon("arrow-up-right")}</button>`,
+                `<button class="entry" data-report="${id}"><span>${date} · ${status(result)}</span>${result.files} file(s) · ${result.findings.length} finding(s) ${history[id + 1] ? `(Δ ${result.findings.length - history[id + 1].result.findings.length} vs previous)` : ""}${icon("arrow-up-right")}</button>`,
             )
             .join("") + '<button id="forget">Clear history</button>'
         : '<div class="empty">No manual audits yet.</div>'),
@@ -493,15 +712,20 @@ $("#history").onclick = () => {
         const { result, date } = history[el.dataset.report];
         open(
           "Report · " + date,
-          `<div class="modalActions"><button id="back">${icon("arrow-left")}History</button><button id="save" class="outline">${icon("download")}Export .md</button></div><pre></pre>`,
+          `<div class="modalActions"><button id="back">${icon("arrow-left")}History</button><button id="save" class="outline">${icon("download")}Export</button></div><pre></pre>`,
         );
         $("article pre").textContent = markdown(result);
         $("#back").onclick = () => $("#history").click();
-        $("#save").onclick = () => download(result);
+        $("#save").onclick = () => exportCenter(result);
       }),
   );
 };
-modal.onclose = () => $("article").replaceChildren();
+modal.onclose = () => {
+  if (!modal.open) {
+    revision++;
+    $("article").replaceChildren();
+  }
+};
 document.onkeydown = (e) => {
   if (modal.open) return;
   if (e.key === "Escape") expand(false);
@@ -513,4 +737,5 @@ document.onkeydown = (e) => {
 if (!/Mac|iPhone|iPad/.test(navigator.platform))
   $("kbd").textContent = "Ctrl ↵";
 diff.value = sample;
+refresh();
 run(false);
